@@ -1,0 +1,28 @@
+[package]
+name = "validator-utoipa"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+authors = ["Ricardo Sansores <ricardo@ssf.mx>"]
+description = "Attribute macro bridging `validator` runtime rules and `utoipa` OpenAPI schema generation. Write field rules once; they enforce server-side AND surface in openapi.json."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/rsansores/validator-utoipa"
+homepage = "https://github.com/rsansores/validator-utoipa"
+documentation = "https://docs.rs/validator-utoipa"
+readme = "README.md"
+keywords = ["validator", "utoipa", "openapi", "validation", "macro"]
+categories = ["development-tools::procedural-macro-helpers", "web-programming"]
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full"] }
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+utoipa = { version = "5", features = ["actix_extras"] }
+validator = { version = "0.20", features = ["derive"] }
