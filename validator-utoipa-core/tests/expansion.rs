@@ -354,3 +354,213 @@ fn a_tuple_struct_is_derived_and_left_as_it_is() {
         quote!(#[derive(::validator::Validate, ::utoipa::ToSchema)] #item).to_string()
     );
 }
+
+#[test]
+fn a_bound_not_written_as_a_number_is_refused() {
+    for item in [
+        quote!(
+            struct A {
+                #[validate(range(min = MIN_STOCK, max = 500))]
+                a: i64,
+            }
+        ),
+        quote!(
+            struct A {
+                #[validate(range(exclusive_max = limits::MAX))]
+                a: f64,
+            }
+        ),
+        quote!(
+            struct A {
+                #[validate(length(max = MAX_NAME))]
+                a: String,
+            }
+        ),
+        quote!(
+            struct A {
+                #[validate(length(min = 1 + 1))]
+                a: String,
+            }
+        ),
+    ] {
+        let said = refusal(Target::Schema, &Config::new(), item);
+        assert!(
+            said.contains("is published only as a number written out"),
+            "{said}"
+        );
+    }
+    let said = refusal(
+        Target::Schema,
+        &Config::new().refusal_note("see docs/api.md"),
+        quote!(
+            struct A {
+                #[validate(range(min = MIN_STOCK))]
+                a: i64,
+            }
+        ),
+    );
+    assert!(
+        said.starts_with(
+            "`min` is published only as a number written out: utoipa cannot read `MIN_STOCK`"
+        ),
+        "{said}"
+    );
+    assert!(said.ends_with("(see docs/api.md)"), "{said}");
+    // Numbers, negative ones and a rule's code or message are read.
+    let item = quote!(
+        struct A {
+            #[validate(range(min = -1.5, max = 2, code = "out_of_range", message = "no"))]
+            a: f64,
+        }
+    );
+    let out = try_expand(Target::Schema, &Config::new(), syn::parse2(item).unwrap())
+        .unwrap()
+        .to_string();
+    assert!(
+        out.contains("# [schema (minimum = - 1.5 , maximum = 2)]"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_pattern_read_otherwise_by_ecma_262_is_refused() {
+    for (pattern, construct) in [
+        (r"(?i)^abc$", "the inline flags `(?i)`"),
+        (r"^(?i:abc)$", "the inline flags `i`"),
+        (r"\Aabc\z", "the assertion `\\A`"),
+        (r"^(?P<word>abc)$", "the named group `(?P<word>abc)`"),
+        (r"^\p{L}+$", "the Unicode class `\\p{L}`"),
+        (r"^[\pL]+$", "the Unicode class `\\pL`"),
+        (r"^\d+$", "`\\d` (Unicode in Rust"),
+        (r"^[\w-]+$", "`\\w` (Unicode in Rust"),
+        (r"^[[:alpha:]]+$", "the POSIX class `[:alpha:]`"),
+        (r"^[a-z&&[^aeiou]]+$", "the class operation `a-z&&[^aeiou]`"),
+        (r"^\x{41}$", "the escape `\\x{41}`"),
+    ] {
+        let said = refusal(
+            Target::Schema,
+            &Config::new(),
+            quote!(
+                struct A {
+                    #[pattern(#pattern)]
+                    a: String,
+                }
+            ),
+        );
+        assert!(said.starts_with(construct), "{pattern}: {said}");
+        assert!(
+            said.ends_with("Write it with constructs both read alike"),
+            "{said}"
+        );
+    }
+    // What both read alike.
+    for pattern in [
+        r"^\s*\S[\s\S]*$",
+        r"^[^@\s]+@[^@\s]+\.[^@\s]+$",
+        r"^[^\x00]*[^\s\x00][^\x00]*$",
+        r"^(?:[0-9A-Fa-f]\s*){8,16}\b$",
+        r"^[A-ZÑ&]{3,4}[0-9]{2}$",
+        r"^(?<word>abc)$",
+    ] {
+        let item = quote!(
+            struct A {
+                #[pattern(#pattern)]
+                a: String,
+            }
+        );
+        assert!(
+            try_expand(Target::Schema, &Config::new(), syn::parse2(item).unwrap()).is_ok(),
+            "{pattern}"
+        );
+    }
+}
+
+#[test]
+fn a_wrapper_respects_a_serde_default_among_other_entries() {
+    let item = quote!(
+        struct A {
+            #[serde(rename(deserialize = "b"), default)]
+            a: Patch<String>,
+        }
+    );
+    let out = try_expand(Target::Schema, &host(), syn::parse2(item).unwrap())
+        .unwrap()
+        .to_string();
+    assert_eq!(out.matches("default").count(), 1, "{out}");
+}
+
+#[test]
+fn a_described_paragraph_is_written_as_doc_comment_lines() {
+    let config =
+        Config::new().wrapper(Wrapper::new("Patch").described("First line.\n\nSecond paragraph."));
+    let item = quote!(
+        struct A {
+            a: Patch<String>,
+        }
+    );
+    let out = try_expand(Target::Schema, &config, syn::parse2(item).unwrap())
+        .unwrap()
+        .to_string();
+    assert!(
+        out.contains(r#"# [doc = " First line."] # [doc = ""] # [doc = " Second paragraph."]"#),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_bound_written_by_hand_that_the_rule_contradicts_is_refused() {
+    let said = refusal(
+        Target::Schema,
+        &Config::new(),
+        quote!(
+            struct A {
+                #[validate(length(max = 3))]
+                #[schema(max_items = 5)]
+                a: Vec<String>,
+            }
+        ),
+    );
+    assert!(
+        said.starts_with("`max_items = 5` written by hand publishes another bound"),
+        "{said}"
+    );
+    let said = refusal(
+        Target::Params,
+        &Config::new(),
+        quote!(
+            struct A {
+                #[validate(range(min = 1))]
+                #[param(style = Form, minimum = 0)]
+                a: i64,
+            }
+        ),
+    );
+    assert!(said.contains("`minimum = 0`"), "{said}");
+    // The same bound, however written, is published once.
+    let item = quote!(
+        struct A {
+            #[validate(range(min = 1_000, max = 2))]
+            #[schema(minimum = 1000)]
+            a: i64,
+        }
+    );
+    let out = try_expand(Target::Schema, &Config::new(), syn::parse2(item).unwrap())
+        .unwrap()
+        .to_string();
+    assert!(out.contains("# [schema (maximum = 2)]"), "{out}");
+}
+
+#[test]
+fn a_bound_written_by_hand_is_found_among_types_and_flags() {
+    let item = quote!(
+        struct A {
+            #[validate(length(max = 100))]
+            #[param(value_type = Vec<HashMap<String, i32>>, style = Form, explode = false, max_items = 100)]
+            a: Option<Vec<Token>>,
+        }
+    );
+    let out = try_expand(Target::Params, &Config::new(), syn::parse2(item).unwrap())
+        .unwrap()
+        .to_string();
+    assert_eq!(out.matches("max_items").count(), 1, "{out}");
+}

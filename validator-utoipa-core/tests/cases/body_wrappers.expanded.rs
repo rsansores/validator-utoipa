@@ -8,18 +8,18 @@ pub struct EditCustomerRequest {
     #[validate(length(min = 1, max = 200))]
     #[schema(min_length = 1, max_length = 200)]
     ///
-    ///Absent leaves the stored value as it is; `null` clears it; a value replaces it.
+    /// Absent leaves the stored value as it is; `null` clears it; a value replaces it.
     #[schema(value_type = Option<String>)]
     #[serde(default)]
     pub name: Patch<String>,
-    ///Absent leaves the stored value as it is; `null` clears it; a value replaces it.
+    /// Absent leaves the stored value as it is; `null` clears it; a value replaces it.
     #[schema(value_type = Option<String>)]
     #[serde(default)]
     pub nickname: Patch<String>,
     /// When the customer was last seen.
     #[serde(default = "Patch::default")]
     ///
-    ///Absent leaves the stored value as it is; `null` clears it; a value replaces it.
+    /// Absent leaves the stored value as it is; `null` clears it; a value replaces it.
     #[schema(value_type = Option<DateTime<Utc>>)]
     pub seen_at: app::patch::Patch<DateTime<Utc>>,
     /// Where the customer is.

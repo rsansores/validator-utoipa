@@ -9,7 +9,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-readme = "../README.md"
+readme = "README.md"
 documentation = "https://docs.rs/validator-utoipa"
 
 [lib]

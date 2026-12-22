@@ -15,10 +15,14 @@ pub struct CreateProductRequest {
     #[validate(range(min = 0.0, max = 100_000.0))]
     #[schema(minimum = 0.0, maximum = 100_000.0)]
     pub litres: Option<f64>,
-    /// Units in stock.
-    #[validate(range(min = MIN_STOCK, max = MAX_STOCK))]
-    #[schema(minimum = MIN_STOCK, maximum = MAX_STOCK)]
+    /// Units in stock, a negative count owed.
+    #[validate(range(min = -10, max = 500))]
+    #[schema(minimum = -10, maximum = 500)]
     pub stock: i64,
+    /// Degrees Celsius, above absolute zero.
+    #[validate(range(exclusive_min = -273.15, exclusive_max = 1000.0))]
+    #[schema(exclusive_minimum = -273.15, exclusive_maximum = 1000.0)]
+    pub temperature: f64,
     /// Who answers for it.
     #[validate(email, length(max = 254))]
     #[schema(max_length = 254, format = Email)]

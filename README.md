@@ -150,17 +150,25 @@ Neither attribute takes arguments.
 | Written | Field | Published |
 |---|---|---|
 | `length(min = X, max = Y)` | text (`String`, `Option<String>`, …) | `min_length = X, max_length = Y` |
-| `length(min = X, max = Y)` | `Vec<T>` | `min_items = X, max_items = Y` |
+| `length(min = X, max = Y)` | a sequence: `Vec`, `VecDeque`, `LinkedList`, `HashSet`, `BTreeSet`, `IndexSet`, an array or a slice, also in an `Option` | `min_items = X, max_items = Y` |
 | `length(equal = N)` | either | the minimum and the maximum, both `N` |
-| `range(min = X, max = Y)` | a number | `minimum = X, maximum = Y`, `X` and `Y` as written (a literal or a constant's path) |
+| `range(min = X, max = Y)` | a number | `minimum = X, maximum = Y` |
+| `range(exclusive_min = X, exclusive_max = Y)` | a number | `exclusive_minimum = X, exclusive_maximum = Y` |
 | `email` | text | `format = Email` |
 | `url` | text | `format = "uri"` |
 | `#[pattern(r"…")]` | text | `pattern = r"…"`, and `#[validate(regex(…))]` over a regex compiled once from the same literal |
 | a plain `T` | any | required |
 | `Option<T>` | any | not required |
 
-`length`'s `code` and `message` are validation's only, and are not
-published.
+A bound is published only as a number written out (`3`, `-1.5`): utoipa
+reads no constant, and from anything else takes the next number it finds.
+A bound written as a constant's path, or any other expression, is
+[refused](#what-is-refused): write the number. A rule's `code` and `message`
+are validation's only, and are not published.
+
+What `length` counts is read off the type the field is published as: through
+`Option`, and through a [wrapper](#wrapper-types-of-your-own) published as
+its payload, so a `Patch<Vec<T>>` bounds the list, not each item's text.
 
 ### A pattern
 
@@ -168,9 +176,20 @@ published.
 macro cannot read the pattern out of; and utoipa's `pattern` takes only a
 literal. Written as two attributes, they drift. `#[pattern(r"…")]` is the
 one literal both come from: the macro checks that it parses (a pattern that
-does not is refused where it is written), compiles it once in a hidden
-`static` beside the struct (`std::sync::LazyLock<regex::Regex>`), points
-`#[validate(regex(path = …))]` at it, and publishes the literal.
+does not is refused where it is written), points `#[validate(regex(path =
+…))]` at a regex compiled once from it (a `std::sync::LazyLock<regex::Regex>`
+inside the rule itself, which names nothing beside the struct), and
+publishes the literal.
+
+The server reads the pattern as Rust's `regex` does; the document's readers
+— JSON Schema, and the Zod or Yup a client is generated with — as ECMA-262
+does. A construct the two read differently, or that ECMA-262 does not read,
+is refused: inline flags (`(?i)`), `\A` and `\z`, `(?P<name>…)` (write
+`(?<name>…)`), Unicode classes (`\p{L}`), `\d` and `\w` (Unicode in Rust,
+ASCII in ECMA-262: write `[0-9]`), POSIX classes (`[[:alpha:]]`), nested
+classes and class operations (`[a-z&&[^aeiou]]`), and `\x{…}`. What remains
+is read alike: literals, `[…]` classes, `\s` and `\S`, `^` and `$`, `\b`,
+groups, alternation and repetition.
 
 ```rust
 use serde::Deserialize;
@@ -201,6 +220,7 @@ These rules are still enforced; the document does not say them.
 | `nested` | The nested type publishes its own rules, under its own `#[validated_schema]`. |
 | `contains`, `does_not_contain` | Not a pattern: the text is not a regex. |
 | `non_control_character`, `credit_card`, `ip`, … | No format that generators read. |
+| `length` on a map (`HashMap`, `BTreeMap`, `IndexMap`) | utoipa has no way to bound an object's entries on a field. |
 
 ## What is refused
 
@@ -218,6 +238,11 @@ fails the build where it is written:
 - **`#[validate(regex(…))]`, and a `pattern` written by hand in
   `#[schema(…)]` or `#[param(…)]`.** Each is half of a pattern; write it
   once, as `#[pattern(r"…")]`.
+- **A `#[pattern]` that Rust and ECMA-262 read differently** ([above](#a-pattern)).
+- **A `length` or `range` bound that is not a number written out**, such as
+  a constant: utoipa would publish another bound, or none.
+- **A bound written by hand in `#[schema(...)]` or `#[param(...)]` that the
+  rule contradicts** (`max_items = 5` beside `length(max = 3)`).
 
 ## Wrapper types of your own
 
@@ -277,7 +302,10 @@ fn config() -> Config {
             Wrapper::new("PageSize")
                 .only(Target::Params)
                 .inline()
-                .rule(quote!(range(min = ::wrappers_example::PAGE_SIZE_MIN)))
+                .rule(quote!(range(
+                    min = ::wrappers_example::PAGE_SIZE_MIN,
+                    max = ::wrappers_example::PAGE_SIZE_MAX
+                )))
                 .serde_default(),
         )
         .refusal_note("see the application's API guide")
@@ -351,10 +379,6 @@ expands to:
 ```rust
 use serde::Deserialize;
 
-#[doc(hidden)]
-static __PATTERN_CREATEUSERREQUEST_LANGUAGE: ::std::sync::LazyLock<::regex::Regex> =
-    ::std::sync::LazyLock::new(|| ::regex::Regex::new(r"^[a-z]{2}$").expect(r"^[a-z]{2}$"));
-
 #[derive(::validator::Validate, ::utoipa::ToSchema)]
 #[derive(Deserialize)]
 pub struct CreateUserRequest {
@@ -366,7 +390,11 @@ pub struct CreateUserRequest {
     #[schema(max_length = 254, format = Email)]
     pub email: Option<String>,
 
-    #[validate(regex(path = *__PATTERN_CREATEUSERREQUEST_LANGUAGE))]
+    #[validate(regex(path = *{
+        static PATTERN: ::std::sync::LazyLock<::regex::Regex> =
+            ::std::sync::LazyLock::new(|| ::regex::Regex::new(r"^[a-z]{2}$").expect(r"^[a-z]{2}$"));
+        &PATTERN
+    }))]
     #[schema(pattern = r"^[a-z]{2}$")]
     pub language: String,
 }
@@ -395,7 +423,8 @@ which utoipa publishes as:
   serde's renames, generics, `Option`, nested types and references; the macro
   only adds the rules to what it reads.
 - **A hand-written `#[schema(...)]` is kept**, beside the mirrored one:
-  utoipa merges them.
+  utoipa merges them. A key both write (`max_items`, say) is published once,
+  the hand-written one, and must say what the rule says.
 - **`nested` on a `Vec` with a `length` rule needs the element to be
   `Serialize`**: validator quotes the value in its error
   (`ValidationError::add_param`).

@@ -76,5 +76,5 @@ pub fn validated_params(attr: TokenStream, item: TokenStream) -> TokenStream {
 
 /// The README's Rust blocks, compiled and run as doctests.
 #[cfg(doctest)]
-#[doc = include_str!("../../README.md")]
+#[doc = include_str!("../README.md")]
 struct ReadmeDoctests;

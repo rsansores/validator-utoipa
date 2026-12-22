@@ -34,6 +34,26 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Patch<T> {
     }
 }
 
+/// What `#[validate(length(…))]` reads: a value's length; nothing sent, none.
+impl<T: validator::ValidateLength<u64>> validator::ValidateLength<u64> for Patch<T> {
+    fn length(&self) -> Option<u64> {
+        match self {
+            Patch::Value(value) => value.length(),
+            Patch::Ignore | Patch::Null => None,
+        }
+    }
+}
+
+/// The value, or nothing; what a refusal of the field quotes back.
+impl<T: Serialize> Serialize for Patch<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Patch::Value(value) => serializer.serialize_some(value),
+            Patch::Ignore | Patch::Null => serializer.serialize_none(),
+        }
+    }
+}
+
 /// An edit's field that may be left out and never cleared: absent leaves the
 /// stored value, a value replaces it, `null` is refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,7 +104,7 @@ impl<const DEFAULT: i64> Default for PageSize<DEFAULT> {
     }
 }
 
-/// What `#[validate(range(min = PAGE_SIZE_MIN))]` reads.
+/// What `#[validate(range(min = PAGE_SIZE_MIN, max = PAGE_SIZE_MAX))]` reads.
 impl<const DEFAULT: i64> ValidateRange<i64> for PageSize<DEFAULT> {
     fn greater_than(&self, max: i64) -> Option<bool> {
         Some(self.0 > max)

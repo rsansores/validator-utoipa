@@ -55,7 +55,6 @@ struct ListParams {
 #[validated_params]
 #[into_params(parameter_in = Path)]
 #[derive(Deserialize)]
-#[allow(dead_code)]
 struct UserPath {
     #[validate(range(min = 1))]
     pub id: i64,
@@ -261,6 +260,8 @@ fn params_are_read_from_the_query_unless_they_say_otherwise() {
     let path = params::<UserPath>();
     assert_eq!(path[0]["in"], "path");
     assert_eq!(path[0]["schema"]["minimum"], 1);
+    assert!(UserPath { id: 1 }.validate().is_ok());
+    assert!(UserPath { id: 0 }.validate().is_err());
 }
 
 /// The README's expansion example, and the JSON it says utoipa publishes.
@@ -270,7 +271,6 @@ fn the_readme_s_example_publishes_what_the_readme_says() {
 
     #[validated_schema]
     #[derive(Deserialize)]
-    #[allow(dead_code)]
     pub struct CreateUserRequest {
         #[validate(length(min = 1, max = 100))]
         pub name: String,
@@ -281,6 +281,15 @@ fn the_readme_s_example_publishes_what_the_readme_says() {
         #[pattern(r"^[a-z]{2}$")]
         pub language: String,
     }
+
+    let user = |email: Option<&str>, language: &str| CreateUserRequest {
+        name: "Ada".into(),
+        email: email.map(Into::into),
+        language: language.into(),
+    };
+    assert!(user(Some("ada@example.com"), "en").validate().is_ok());
+    assert!(user(Some("ada"), "en").validate().is_err());
+    assert!(user(None, "eng").validate().is_err());
 
     assert_eq!(
         serde_json::to_value(CreateUserRequest::schema()).unwrap(),
@@ -294,4 +303,105 @@ fn the_readme_s_example_publishes_what_the_readme_says() {
           }
         })
     );
+}
+
+/// What `length` bounds on collections, and the bounds `range` publishes.
+#[validated_schema]
+#[derive(Deserialize)]
+struct Collections {
+    #[validate(length(min = 1, max = 3))]
+    pub tags: Option<Vec<String>>,
+
+    #[validate(length(max = 2))]
+    pub labels: std::collections::HashSet<String>,
+
+    #[validate(length(max = 1))]
+    pub attributes: std::collections::HashMap<String, String>,
+
+    #[validate(range(min = -10, max = 500))]
+    pub stock: i64,
+
+    #[validate(range(exclusive_min = -273.15, exclusive_max = 1000.0))]
+    pub celsius: f64,
+}
+
+fn collections(json: serde_json::Value) -> Collections {
+    serde_json::from_value(json).unwrap()
+}
+
+#[test]
+fn length_bounds_a_list_s_items_through_option_and_a_set_s() {
+    let schema = serde_json::to_value(<Collections as utoipa::PartialSchema>::schema()).unwrap();
+    let tags = &schema["properties"]["tags"];
+    assert_eq!(
+        (tags["minItems"].clone(), tags["maxItems"].clone()),
+        (1.into(), 3.into())
+    );
+    assert!(tags["items"].get("maxLength").is_none(), "{tags}");
+    assert_eq!(schema["properties"]["labels"]["maxItems"], 2);
+
+    let base = serde_json::json!({ "labels": [], "attributes": {}, "stock": 0, "celsius": 0.0 });
+    let mut sent = base.clone();
+    sent["tags"] = serde_json::json!(["a", "b", "c", "d"]);
+    assert!(collections(sent).validate().is_err());
+    let mut sent = base.clone();
+    sent["tags"] = serde_json::json!(["a tag longer than three"]);
+    assert!(collections(sent).validate().is_ok());
+}
+
+#[test]
+fn length_on_a_map_is_enforced_and_not_published() {
+    let schema = serde_json::to_value(<Collections as utoipa::PartialSchema>::schema()).unwrap();
+    let attributes = &schema["properties"]["attributes"];
+    assert_eq!(attributes["type"], "object");
+    assert!(attributes.get("maxProperties").is_none(), "{attributes}");
+    let sent = collections(serde_json::json!({
+        "labels": [], "attributes": { "a": "1", "b": "2" }, "stock": 0, "celsius": 0.0
+    }));
+    assert!(sent.validate().is_err());
+}
+
+#[test]
+fn range_publishes_negative_and_exclusive_bounds() {
+    let schema = serde_json::to_value(<Collections as utoipa::PartialSchema>::schema()).unwrap();
+    let stock = &schema["properties"]["stock"];
+    assert_eq!(
+        (stock["minimum"].clone(), stock["maximum"].clone()),
+        ((-10).into(), 500.into())
+    );
+    let celsius = &schema["properties"]["celsius"];
+    assert_eq!(celsius["exclusiveMinimum"], -273.15);
+    assert_eq!(celsius["exclusiveMaximum"], 1000.0);
+
+    let at = |celsius: f64| {
+        collections(serde_json::json!({
+            "labels": [], "attributes": {}, "stock": 0, "celsius": celsius
+        }))
+    };
+    assert!(at(-273.15).validate().is_err());
+    assert!(at(-273.0).validate().is_ok());
+    assert!(at(1000.0).validate().is_err());
+}
+
+/// A bound written by hand beside the rule, saying the same.
+#[validated_schema]
+#[derive(Deserialize)]
+struct HandWritten {
+    #[validate(length(max = 3))]
+    #[schema(max_items = 3)]
+    pub tags: Option<Vec<String>>,
+
+    #[validate(range(exclusive_min = 0.0, max = 1_000.0))]
+    #[schema(exclusive_minimum = 0.0, maximum = 1000.0)]
+    pub weight: Option<f64>,
+}
+
+#[test]
+fn a_bound_written_by_hand_and_by_the_rule_is_published_once() {
+    let schema = serde_json::to_value(<HandWritten as utoipa::PartialSchema>::schema()).unwrap();
+    assert_eq!(schema["properties"]["tags"]["maxItems"], 3);
+    assert_eq!(schema["properties"]["weight"]["exclusiveMinimum"], 0.0);
+    assert_eq!(schema["properties"]["weight"]["maximum"], 1000.0);
+    let sent: HandWritten = serde_json::from_value(serde_json::json!({ "weight": 0.0 })).unwrap();
+    assert!(sent.validate().is_err());
 }

@@ -8,28 +8,41 @@ expansion behind them, for an application that writes its own.
 
 - **`#[validated_schema]`** (a JSON body: `Validate` and `ToSchema`) and
   **`#[validated_params]`** (query parameters: `Validate` and `IntoParams`)
-  mirror `length`, `range`, `email` and `url` into the field's
-  `#[schema(...)]` or `#[param(...)]`; `length` on a `Vec` bounds its items.
-  `length`'s `code` and `message` are read and left to validation.
+  mirror `length`, `range` (`min`, `max`, `exclusive_min`, `exclusive_max`),
+  `email` and `url` into the field's `#[schema(...)]` or `#[param(...)]`.
+  `length` bounds the items of a sequence (`Vec`, `VecDeque`, `LinkedList`,
+  `HashSet`, `BTreeSet`, `IndexSet`, an array, a slice), read through
+  `Option` and a wrapper published as its payload; on a map it is enforced
+  and not published. A rule's `code` and `message` are read and left to
+  validation.
 - **`#[pattern(r"…")]`**: a pattern written once, checked to parse where it
-  is written, compiled once beside the struct for `validate`, and published
-  as the same literal. The crate using it depends on `regex`.
+  is written, compiled once inside its own `validate` rule (nothing is named
+  beside the struct), and published as the same literal. The crate using it
+  depends on `regex`.
 - **Refused at compile time**, each where the document and the server would
   disagree: `Option<T>` with `#[validate(required)]`; `#[serde(flatten)]`;
-  `#[validate(regex(…))]` and a hand-written `pattern`. Arguments to either
-  attribute are refused too.
+  `#[validate(regex(…))]` and a hand-written `pattern`; a `#[pattern]` that
+  Rust's regex and ECMA-262 read differently (inline flags, `\A`, `\z`,
+  `(?P<…>)`, `\p{…}`, `\d`, `\w`, POSIX and nested classes, class
+  operations, `\x{…}`); a `length` or `range` bound that is not a number
+  written out (utoipa publishes no constant); a bound written by hand that
+  the rule contradicts (one that agrees is kept, and not published twice).
+  Arguments to either attribute are refused too.
 - **`#[validated_params]` reads the struct from the query string**
   (`#[into_params(parameter_in = Query)]`), unless it writes an
   `#[into_params(...)]` of its own.
 - **`validator-utoipa-core`**: `expand` and `try_expand`, with a `Config` of
   the application's wrapper types (`Wrapper`: `only`, `described`,
   `published_as`, `inline`, `rule`, `default_rule`, `serde_default`) and a
-  `refusal_note`. `examples/wrappers` is an application with a tri-state
+  `refusal_note`. A `described` paragraph is written as doc-comment lines,
+  so utoipa publishes it with no stray indentation. `Target` and
+  `Published` are `#[non_exhaustive]`. `examples/wrappers` is an application with a tri-state
   `Patch<T>`, an `Omittable<T>` and a `PageSize` that carries its default.
 
 Upgrading from the git repository's first commit (never published): a
 `#[validate(regex(path = …))]` with a hand-written `#[schema(pattern = …)]`
 becomes one `#[pattern(r"…")]`; a required `Option<T>` becomes a plain `T`;
 a flattened part is written out or nested under a field of its own; a
+bound written as a constant is written as the number; a
 `#[validated_params]` struct read from the path says so with
 `#[into_params(parameter_in = Path)]`.

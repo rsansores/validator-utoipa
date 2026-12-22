@@ -1,0 +1,24 @@
+[package]
+name = "parity"
+description = "Expands every struct of a source tree with a fork of the attributes and with validator-utoipa-core, and says which expand otherwise"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# A tool of its own, outside the workspace: what it compiles is a host's.
+[workspace]
+
+[dependencies]
+prettyplease = "0.2"
+quote = "1.0"
+regex-syntax = "0.8"
+proc-macro2 = "1.0"
+syn = { version = "2.0", features = ["full", "visit"] }
+validator-utoipa-core = { path = "../../validator-utoipa-core" }
+
+# What a host's fork and configuration name (quote! for a wrapper's rule,
+# regex-syntax for a fork that checks its patterns): the tool itself does not.
+[package.metadata.cargo-machete]
+ignored = ["quote", "regex-syntax"]

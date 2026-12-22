@@ -28,7 +28,7 @@
 //!             Wrapper::new("PageSize")
 //!                 .only(Target::Params)
 //!                 .inline()
-//!                 .rule(quote!(range(min = ::my_app::PAGE_SIZE_MIN)))
+//!                 .rule(quote!(range(min = ::my_app::PAGE_SIZE_MIN, max = ::my_app::PAGE_SIZE_MAX)))
 //!                 .serde_default(),
 //!         )
 //! }
@@ -70,6 +70,7 @@ use syn::{parse_quote, Attribute, Field, Fields, ItemStruct, Meta};
 /// What the annotated struct becomes: a JSON body's schema or a set of
 /// query parameters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Target {
     /// `#[validated_schema]`: derives `utoipa::ToSchema`, and every rule is
     /// published in a field's `#[schema(...)]`.
@@ -93,6 +94,7 @@ impl Target {
 
 /// How a wrapper field is published: what `value_type` it is given.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Published {
     /// `value_type = T` for a `Wrapper<T>`: on the wire the field is a `T`,
     /// or absent, and never `null`.
@@ -248,7 +250,16 @@ impl Wrapper {
             if !doc_text(field).is_empty() {
                 field.attrs.push(parse_quote! { #[doc = ""] });
             }
-            field.attrs.push(parse_quote! { #[doc = #paragraph] });
+            // Each line as `///` writes it, after a space: utoipa strips the
+            // indentation every line shares, and no more.
+            for line in paragraph.lines() {
+                let line = if line.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {line}")
+                };
+                field.attrs.push(parse_quote! { #[doc = #line] });
+            }
         }
         if let (Some(published), Some(payload)) = (self.published, payload) {
             field.attrs.push(match published {
@@ -267,7 +278,7 @@ impl Wrapper {
                 field.attrs.push(parse_quote! { #[validate(#rule)] });
             }
         }
-        if self.serde_default && !has_serde_default(field) {
+        if self.serde_default && !has_nested_word(field, "serde", "default") {
             field.attrs.push(parse_quote! { #[serde(default)] });
         }
     }
@@ -299,7 +310,7 @@ impl Config {
 
     /// Ends every refusal that is a rule of the expansion — a required
     /// `Option`, a flattened part, a pattern written in halves — with
-    /// ` (note)`: where the host explains the rule (`"conventions §17"`).
+    /// ` (note)`: where the host explains the rule (`"see docs/api.md"`).
     pub fn refusal_note(mut self, note: impl Into<String>) -> Self {
         self.refusal_note = Some(note.into());
         self
@@ -337,14 +348,13 @@ pub fn try_expand(
     config: &Config,
     mut input: ItemStruct,
 ) -> syn::Result<TokenStream> {
-    let mut patterns = Vec::new();
     if let Fields::Named(ref mut fields) = input.fields {
         for field in &mut fields.named {
             refuse_optional_required(field, config)?;
             refuse_flatten(field, config)?;
             refuse_unpaired_pattern(field, config)?;
-            patterns.extend(apply_pattern(field, &input.ident, target)?);
-            mirror_validate_into_schema(field, target)?;
+            apply_pattern(field, target, config)?;
+            mirror_validate_into_schema(field, target, config)?;
             for wrapper in &config.wrappers {
                 if wrapper.applies(target, &field.ty).is_some() {
                     wrapper.apply(field, target);
@@ -379,7 +389,6 @@ pub fn try_expand(
     };
 
     Ok(quote! {
-        #(#patterns)*
         #extra_derive
         #input
     })
@@ -474,49 +483,152 @@ fn refuse_unpaired_pattern(field: &Field, config: &Config) -> syn::Result<()> {
     Ok(())
 }
 
-/// `#[pattern(r"…")]` → a compiled regex beside the struct, the `validate`
-/// rule that reads it, and the published `pattern`, all from one literal.
-fn apply_pattern(
-    field: &mut Field,
-    owner: &syn::Ident,
-    target: Target,
-) -> syn::Result<Option<TokenStream>> {
+/// `#[pattern(r"…")]` → the `validate` rule over a regex compiled once from
+/// the literal, and the published `pattern`, the same literal. The regex is a
+/// `static` inside the rule's own expression, so it names nothing beside the
+/// struct and no two patterns can clash.
+fn apply_pattern(field: &mut Field, target: Target, config: &Config) -> syn::Result<()> {
     let Some(at) = field
         .attrs
         .iter()
         .position(|a| a.path().is_ident("pattern"))
     else {
-        return Ok(None);
+        return Ok(());
     };
     let attr = field.attrs.remove(at);
     let pattern: syn::LitStr = attr.parse_args()?;
-    if let Err(e) = regex_syntax::parse(&pattern.value()) {
+    let ast = regex_syntax::ast::parse::Parser::new()
+        .parse(&pattern.value())
+        .map_err(|e| syn::Error::new_spanned(&pattern, format!("not a valid pattern: {e}")))?;
+    if let Err(e) =
+        regex_syntax::hir::translate::Translator::new().translate(&pattern.value(), &ast)
+    {
         return Err(syn::Error::new_spanned(
             &pattern,
             format!("not a valid pattern: {e}"),
         ));
     }
-    let name = field
-        .ident
-        .as_ref()
-        .map(|i| syn::ext::IdentExt::unraw(i).to_string())
-        .unwrap_or_default();
-    let compiled = syn::Ident::new(
-        &format!("__PATTERN_{}_{}", owner, name).to_uppercase(),
-        pattern.span(),
-    );
-    field
-        .attrs
-        .push(parse_quote! { #[validate(regex(path = *#compiled))] });
+    if let Err(construct) = regex_syntax::ast::visit(&ast, Portable(&pattern.value())) {
+        return Err(syn::Error::new_spanned(
+            &pattern,
+            config.refusal(&format!(
+                "{construct} is not read alike by Rust's regex, which enforces the pattern, and \
+                 by ECMA-262, which JSON Schema and the clients generated from it read the \
+                 published pattern with. Write it with constructs both read alike"
+            )),
+        ));
+    }
+    field.attrs.push(parse_quote! {
+        #[validate(regex(path = *{
+            static PATTERN: ::std::sync::LazyLock<::regex::Regex> =
+                ::std::sync::LazyLock::new(|| ::regex::Regex::new(#pattern).expect(#pattern));
+            &PATTERN
+        }))]
+    });
     let attr = target.field_attr();
     field
         .attrs
         .push(parse_quote! { #[#attr(pattern = #pattern)] });
-    Ok(Some(quote! {
-        #[doc(hidden)]
-        static #compiled: ::std::sync::LazyLock<::regex::Regex> =
-            ::std::sync::LazyLock::new(|| ::regex::Regex::new(#pattern).expect(#pattern));
-    }))
+    Ok(())
+}
+
+/// Finds the first construct of a pattern that Rust's regex and ECMA-262
+/// (without flags) read differently, or that ECMA-262 does not read.
+struct Portable<'a>(&'a str);
+
+impl regex_syntax::ast::Visitor for Portable<'_> {
+    type Output = ();
+    type Err = String;
+
+    fn finish(self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn visit_pre(&mut self, ast: &regex_syntax::ast::Ast) -> Result<(), String> {
+        use regex_syntax::ast::{AssertionKind, Ast, ClassPerlKind, GroupKind};
+        let text = |span: &regex_syntax::ast::Span| {
+            format!("`{}`", &self.0[span.start.offset..span.end.offset])
+        };
+        match ast {
+            Ast::Flags(set) => Err(format!("the inline flags {}", text(&set.span))),
+            Ast::Group(group) => match &group.kind {
+                GroupKind::NonCapturing(flags) if !flags.items.is_empty() => {
+                    Err(format!("the inline flags {}", text(&flags.span)))
+                }
+                GroupKind::CaptureName {
+                    starts_with_p: true,
+                    ..
+                } => Err(format!(
+                    "the named group {} (ECMA-262 writes `(?<name>…)`)",
+                    text(&group.span)
+                )),
+                _ => Ok(()),
+            },
+            Ast::Assertion(assertion) => match assertion.kind {
+                AssertionKind::StartLine
+                | AssertionKind::EndLine
+                | AssertionKind::WordBoundary
+                | AssertionKind::NotWordBoundary => Ok(()),
+                _ => Err(format!("the assertion {}", text(&assertion.span))),
+            },
+            Ast::ClassUnicode(class) => Err(format!("the Unicode class {}", text(&class.span))),
+            Ast::ClassPerl(class)
+                if matches!(class.kind, ClassPerlKind::Digit | ClassPerlKind::Word) =>
+            {
+                Err(format!(
+                    "{} (Unicode in Rust, ASCII in ECMA-262: write the class out, as `[0-9]`)",
+                    text(&class.span)
+                ))
+            }
+            Ast::Literal(lit)
+                if self.0[lit.span.start.offset..lit.span.end.offset].starts_with("\\x{") =>
+            {
+                Err(format!("the escape {}", text(&lit.span)))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn visit_class_set_item_pre(
+        &mut self,
+        item: &regex_syntax::ast::ClassSetItem,
+    ) -> Result<(), String> {
+        use regex_syntax::ast::{ClassPerlKind, ClassSetItem};
+        let text = |span: &regex_syntax::ast::Span| {
+            format!("`{}`", &self.0[span.start.offset..span.end.offset])
+        };
+        match item {
+            ClassSetItem::Ascii(class) => Err(format!("the POSIX class {}", text(&class.span))),
+            ClassSetItem::Unicode(class) => Err(format!("the Unicode class {}", text(&class.span))),
+            ClassSetItem::Perl(class)
+                if matches!(class.kind, ClassPerlKind::Digit | ClassPerlKind::Word) =>
+            {
+                Err(format!(
+                    "{} (Unicode in Rust, ASCII in ECMA-262: write the class out, as `[0-9]`)",
+                    text(&class.span)
+                ))
+            }
+            ClassSetItem::Bracketed(class) => {
+                Err(format!("the nested class {}", text(&class.span)))
+            }
+            ClassSetItem::Literal(lit)
+                if self.0[lit.span.start.offset..lit.span.end.offset].starts_with("\\x{") =>
+            {
+                Err(format!("the escape {}", text(&lit.span)))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn visit_class_set_binary_op_pre(
+        &mut self,
+        op: &regex_syntax::ast::ClassSetBinaryOp,
+    ) -> Result<(), String> {
+        Err(format!(
+            "the class operation `{}`",
+            &self.0[op.span.start.offset..op.span.end.offset]
+        ))
+    }
 }
 
 #[derive(Default, Debug)]
@@ -525,7 +637,85 @@ struct Mirror {
     max_length: Option<u64>,
     minimum: Option<TokenStream>,
     maximum: Option<TokenStream>,
+    exclusive_minimum: Option<TokenStream>,
+    exclusive_maximum: Option<TokenStream>,
     format: Option<FormatHint>,
+}
+
+/// What a `length` rule counts in the value the field is published as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Counted {
+    /// A sequence's items: `min_items` / `max_items`.
+    Items,
+    /// A map's entries, which utoipa cannot bound on a field: not published.
+    Entries,
+    /// Text's characters: `min_length` / `max_length`.
+    Characters,
+}
+
+/// The sequences validator's `length` counts the items of, and utoipa
+/// publishes as an array.
+const SEQUENCES: &[&str] = &[
+    "Vec",
+    "VecDeque",
+    "LinkedList",
+    "HashSet",
+    "BTreeSet",
+    "IndexSet",
+];
+
+/// The maps validator's `length` counts the entries of.
+const MAPS: &[&str] = &["HashMap", "BTreeMap", "IndexMap"];
+
+/// What `length` counts on a field of type `ty`, read off the type it is
+/// published as: through `Option`, references, and a wrapper's payload.
+fn counted(ty: &syn::Type, target: Target, config: &Config) -> Counted {
+    let mut ty = ty.clone();
+    loop {
+        ty = match ty {
+            syn::Type::Array(_) | syn::Type::Slice(_) => return Counted::Items,
+            syn::Type::Reference(r) => *r.elem,
+            syn::Type::Paren(p) => *p.elem,
+            syn::Type::Group(g) => *g.elem,
+            syn::Type::Path(ref tp) => {
+                let Some(last) = tp.path.segments.last() else {
+                    return Counted::Characters;
+                };
+                let name = last.ident.to_string();
+                if SEQUENCES.contains(&name.as_str()) {
+                    return Counted::Items;
+                }
+                if MAPS.contains(&name.as_str()) {
+                    return Counted::Entries;
+                }
+                let payload = if name == "Option" {
+                    first_type_argument(last)
+                } else {
+                    config
+                        .wrappers
+                        .iter()
+                        .find_map(|w| w.applies(target, &ty))
+                        .flatten()
+                };
+                match payload {
+                    Some(payload) => payload,
+                    None => return Counted::Characters,
+                }
+            }
+            _ => return Counted::Characters,
+        };
+    }
+}
+
+/// The first type argument of `Name<T, …>`.
+fn first_type_argument(segment: &syn::PathSegment) -> Option<syn::Type> {
+    let syn::PathArguments::AngleBracketed(args) = &segment.arguments else {
+        return None;
+    };
+    args.args.iter().find_map(|a| match a {
+        syn::GenericArgument::Type(t) => Some(t.clone()),
+        _ => None,
+    })
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -535,47 +725,135 @@ enum FormatHint {
 }
 
 impl Mirror {
-    fn into_attr(self, field: &Field, target: Target) -> Option<Attribute> {
-        // `length(...)` on a `Vec<T>` bounds its items; on anything else, its
-        // characters.
-        let (min_key, max_key) = if type_is_vec(&field.ty) {
-            (quote!(min_items), quote!(max_items))
-        } else {
-            (quote!(min_length), quote!(max_length))
+    fn into_attr(
+        self,
+        field: &Field,
+        target: Target,
+        config: &Config,
+    ) -> syn::Result<Option<Attribute>> {
+        let mut parts: Vec<(&str, TokenStream)> = Vec::new();
+        let keys = match counted(&field.ty, target, config) {
+            Counted::Items => Some(("min_items", "max_items")),
+            Counted::Characters => Some(("min_length", "max_length")),
+            Counted::Entries => None,
         };
-        let mut parts: Vec<TokenStream> = Vec::new();
-        if let Some(v) = self.min_length {
-            let lit = usize_literal(v);
-            parts.push(quote! { #min_key = #lit });
+        if let Some((min_key, max_key)) = keys {
+            if let Some(v) = self.min_length {
+                parts.push((min_key, Literal::u64_unsuffixed(v).into_token_stream()));
+            }
+            if let Some(v) = self.max_length {
+                parts.push((max_key, Literal::u64_unsuffixed(v).into_token_stream()));
+            }
         }
-        if let Some(v) = self.max_length {
-            let lit = usize_literal(v);
-            parts.push(quote! { #max_key = #lit });
-        }
-        if let Some(v) = self.minimum {
-            parts.push(quote! { minimum = #v });
-        }
-        if let Some(v) = self.maximum {
-            parts.push(quote! { maximum = #v });
-        }
+        let bounds = [
+            ("minimum", self.minimum),
+            ("maximum", self.maximum),
+            ("exclusive_minimum", self.exclusive_minimum),
+            ("exclusive_maximum", self.exclusive_maximum),
+        ];
+        parts.extend(bounds.into_iter().filter_map(|(k, v)| v.map(|v| (k, v))));
         // utoipa's `format = …` takes a known-format ident (`Email`) or a
         // string literal for any other (`"uri"` has no `KnownFormat`).
         match self.format {
-            Some(FormatHint::Email) => parts.push(quote! { format = Email }),
-            Some(FormatHint::Uri) => parts.push(quote! { format = "uri" }),
+            Some(FormatHint::Email) => parts.push(("format", quote!(Email))),
+            Some(FormatHint::Uri) => parts.push(("format", quote!("uri"))),
             None => {}
         }
-        if parts.is_empty() {
-            return None;
-        }
+        // A key the field already publishes by hand is not published twice —
+        // utoipa refuses a key given twice — and must say what the rule says.
         let attr = target.field_attr();
-        Some(parse_quote! { #[#attr(#(#parts),*)] })
+        let written = hand_written(field, &attr);
+        let mut kept = Vec::new();
+        for (key, value) in parts {
+            match written.iter().find(|(k, _)| k == key) {
+                None => {
+                    let key = syn::Ident::new(key, proc_macro2::Span::call_site());
+                    kept.push(quote! { #key = #value });
+                }
+                Some((_, hand)) if same_value(hand, &value) => {}
+                Some((_, hand)) => {
+                    return Err(syn::Error::new_spanned(
+                        hand,
+                        config.refusal(&format!(
+                            "`{key} = {hand}` written by hand publishes another bound than the \
+                             rule enforces, `{value}`. Leave it to the rule"
+                        )),
+                    ))
+                }
+            }
+        }
+        if kept.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(parse_quote! { #[#attr(#(#kept),*)] }))
     }
 }
 
-fn mirror_validate_into_schema(field: &mut Field, target: Target) -> syn::Result<()> {
+/// Every `key = value` (and bare `key`) the field's `#[schema(...)]` or
+/// `#[param(...)]` attributes write.
+fn hand_written(field: &Field, attr: &syn::Ident) -> Vec<(String, TokenStream)> {
+    let mut written = Vec::new();
+    for a in field.attrs.iter().filter(|a| a.path().is_ident(attr)) {
+        let _ = a.parse_nested_meta(|meta| {
+            let key = meta
+                .path
+                .get_ident()
+                .map(|i| i.to_string())
+                .unwrap_or_default();
+            if meta.input.peek(syn::Token![=]) {
+                let _: syn::Token![=] = meta.input.parse()?;
+                written.push((key, value_tokens(meta.input)?));
+            } else {
+                consume_rule_body(&meta);
+                written.push((key, TokenStream::new()));
+            }
+            Ok(())
+        });
+    }
+    written
+}
+
+/// The tokens of a value, up to the comma that ends it: a type
+/// (`value_type = HashMap<String, i32>`), which is no expression, included.
+fn value_tokens(input: syn::parse::ParseStream) -> syn::Result<TokenStream> {
+    input.step(|cursor| {
+        let mut rest = *cursor;
+        let mut value = TokenStream::new();
+        let mut depth = 0usize;
+        while let Some((tt, next)) = rest.token_tree() {
+            if let proc_macro2::TokenTree::Punct(p) = &tt {
+                match p.as_char() {
+                    ',' if depth == 0 => break,
+                    '<' => depth += 1,
+                    '>' => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
+            }
+            value.extend([tt]);
+            rest = next;
+        }
+        Ok((value, rest))
+    })
+}
+
+/// Whether two values say the same: the same number however written, or the
+/// same tokens.
+fn same_value(a: &TokenStream, b: &TokenStream) -> bool {
+    let text = |t: &TokenStream| t.to_string().replace([' ', '_'], "");
+    let (a, b) = (text(a), text(b));
+    match (a.parse::<f64>(), b.parse::<f64>()) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a == b,
+    }
+}
+
+fn mirror_validate_into_schema(
+    field: &mut Field,
+    target: Target,
+    config: &Config,
+) -> syn::Result<()> {
     // utoipa merges several `#[schema(...)]` on one field, so one written by
-    // hand co-exists with the mirrored one.
+    // hand co-exists with the mirrored one, as long as no key is in both.
     let mut mirror = Mirror::default();
     for attr in field.attrs.iter() {
         if !attr.path().is_ident("validate") {
@@ -593,8 +871,8 @@ fn mirror_validate_into_schema(field: &mut Field, target: Target) -> syn::Result
                 .map(|i| i.to_string())
                 .unwrap_or_default();
             match ident.as_str() {
-                "length" => parse_length(&meta, &mut mirror)?,
-                "range" => parse_range(&meta, &mut mirror)?,
+                "length" => parse_length(&meta, &mut mirror, config)?,
+                "range" => parse_range(&meta, &mut mirror, config)?,
                 "email" => mirror.format = Some(FormatHint::Email),
                 "url" => mirror.format = Some(FormatHint::Uri),
                 // A rule with no JSON Schema counterpart: its body is
@@ -605,13 +883,17 @@ fn mirror_validate_into_schema(field: &mut Field, target: Target) -> syn::Result
         })?;
     }
 
-    if let Some(attr) = mirror.into_attr(field, target) {
+    if let Some(attr) = mirror.into_attr(field, target, config)? {
         field.attrs.push(attr);
     }
     Ok(())
 }
 
-fn parse_length(meta: &syn::meta::ParseNestedMeta, m: &mut Mirror) -> syn::Result<()> {
+fn parse_length(
+    meta: &syn::meta::ParseNestedMeta,
+    m: &mut Mirror,
+    config: &Config,
+) -> syn::Result<()> {
     meta.parse_nested_meta(|sub| {
         let key = sub
             .path
@@ -624,8 +906,15 @@ fn parse_length(meta: &syn::meta::ParseNestedMeta, m: &mut Mirror) -> syn::Resul
             sub.value()?.parse::<syn::LitStr>()?;
             return Ok(());
         }
-        let value: syn::LitInt = sub.value()?.parse()?;
-        let n: u64 = value.base10_parse()?;
+        let value: syn::Expr = sub.value()?.parse()?;
+        let syn::Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Int(int),
+            ..
+        }) = &value
+        else {
+            return Err(not_a_literal(&key, &value, config));
+        };
+        let n: u64 = int.base10_parse()?;
         match key.as_str() {
             "min" => m.min_length = Some(n),
             "max" => m.max_length = Some(n),
@@ -639,26 +928,70 @@ fn parse_length(meta: &syn::meta::ParseNestedMeta, m: &mut Mirror) -> syn::Resul
     })
 }
 
-fn parse_range(meta: &syn::meta::ParseNestedMeta, m: &mut Mirror) -> syn::Result<()> {
+fn parse_range(
+    meta: &syn::meta::ParseNestedMeta,
+    m: &mut Mirror,
+    config: &Config,
+) -> syn::Result<()> {
     meta.parse_nested_meta(|sub| {
         let key = sub
             .path
             .get_ident()
             .map(|i| i.to_string())
             .unwrap_or_default();
+        if matches!(key.as_str(), "code" | "message") {
+            sub.value()?.parse::<syn::LitStr>()?;
+            return Ok(());
+        }
         let value: syn::Expr = sub.value()?.parse()?;
+        if !is_number(&value) {
+            return Err(not_a_literal(&key, &value, config));
+        }
+        let bound = Some(value.to_token_stream());
         match key.as_str() {
-            "min" => m.minimum = Some(value.to_token_stream()),
-            "max" => m.maximum = Some(value.to_token_stream()),
+            "min" => m.minimum = bound,
+            "max" => m.maximum = bound,
+            "exclusive_min" => m.exclusive_minimum = bound,
+            "exclusive_max" => m.exclusive_maximum = bound,
             _ => {}
         }
         Ok(())
     })
 }
 
-fn type_is_vec(ty: &syn::Type) -> bool {
-    matches!(ty, syn::Type::Path(tp)
-        if tp.path.segments.last().is_some_and(|last| last.ident == "Vec"))
+/// A number written out, negative or not: the only bound utoipa publishes.
+fn is_number(value: &syn::Expr) -> bool {
+    match value {
+        syn::Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Int(_) | syn::Lit::Float(_),
+            ..
+        }) => true,
+        syn::Expr::Unary(syn::ExprUnary {
+            op: syn::UnOp::Neg(_),
+            expr,
+            ..
+        }) => matches!(
+            &**expr,
+            syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Int(_) | syn::Lit::Float(_),
+                ..
+            })
+        ),
+        _ => false,
+    }
+}
+
+/// A bound utoipa cannot publish: it reads a number written out, and from
+/// anything else takes the next number it finds, or none.
+fn not_a_literal(key: &str, value: &syn::Expr, config: &Config) -> syn::Error {
+    syn::Error::new_spanned(
+        value,
+        config.refusal(&format!(
+            "`{key}` is published only as a number written out: utoipa cannot read `{}`. \
+             Write the number here, so the document says the bound the server enforces",
+            value.to_token_stream()
+        )),
+    )
 }
 
 /// A field's doc comment, as rustdoc would join it.
@@ -684,32 +1017,6 @@ fn doc_text(field: &Field) -> String {
         .to_string()
 }
 
-/// `#[serde(default)]` or `#[serde(default = "…")]`, among other serde
-/// entries or alone.
-fn has_serde_default(field: &Field) -> bool {
-    field.attrs.iter().any(|attr| {
-        if !attr.path().is_ident("serde") {
-            return false;
-        }
-        let mut found = false;
-        let _ = attr.parse_nested_meta(|meta| {
-            if meta.path.is_ident("default") {
-                found = true;
-            }
-            if meta.input.peek(syn::Token![=]) {
-                let _: syn::Token![=] = meta.input.parse()?;
-                let _: syn::Expr = meta.input.parse()?;
-            }
-            Ok(())
-        });
-        found
-    })
-}
-
-fn usize_literal(v: u64) -> Literal {
-    Literal::u64_unsuffixed(v)
-}
-
 /// Consumes the `(...)` or `= expr` after a rule that is not mirrored, so the
 /// enclosing `parse_nested_meta` reads on to the next rule. It cannot descend
 /// with `parse_nested_meta`: a body like `regex(path = *SLUG_RE)` holds an
@@ -722,3 +1029,8 @@ fn consume_rule_body(meta: &syn::meta::ParseNestedMeta) {
         let _: Result<syn::Expr, _> = meta.input.parse();
     }
 }
+
+/// The README's Rust blocks, compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

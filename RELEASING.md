@@ -23,11 +23,14 @@ Nothing is published from a workstation, but the first version (below).
 
 The attributes pin the core exactly (`=`): a host that writes its own
 attributes with the core gets the expansion `validator-utoipa` has at the
-same version. A release that changes what is expanded for a struct that
-expanded before — an attribute more or less, in another order — is a minor
-release (`0.2.0`), even when no API changed: a host comparing its
-expansions, or its OpenAPI document, sees it. One that only adds (a new
-rule mirrored where nothing was, a `Wrapper` option) is a patch (`0.1.1`).
+same version. What a struct expands to is part of the contract — a host
+compares its expansions, or its OpenAPI document — so a release that changes
+any expansion checked in under `validator-utoipa-core/tests/cases/` (an
+attribute more or less, another order, a rule now mirrored where it was
+not), or that refuses something accepted before, is a minor release
+(`0.2.0`). Only a release that changes no existing expansion and refuses
+nothing new — a new `Wrapper` option, a new public function, a fix to the
+docs — is a patch (`0.1.1`).
 
 Before the click, the changelog's entry for the release is written: an
 `## <version> — unreleased` (or `## Unreleased`) heading the release dates.

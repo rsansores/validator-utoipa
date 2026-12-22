@@ -1,5 +1,5 @@
 pub mod validator_utoipa_core
-pub enum validator_utoipa_core::Published
+#[non_exhaustive] pub enum validator_utoipa_core::Published
 pub validator_utoipa_core::Published::OptionalPayload
 pub validator_utoipa_core::Published::Payload
 impl core::clone::Clone for validator_utoipa_core::Published
@@ -18,7 +18,7 @@ impl core::marker::Unpin for validator_utoipa_core::Published
 impl core::marker::UnsafeUnpin for validator_utoipa_core::Published
 impl core::panic::unwind_safe::RefUnwindSafe for validator_utoipa_core::Published
 impl core::panic::unwind_safe::UnwindSafe for validator_utoipa_core::Published
-pub enum validator_utoipa_core::Target
+#[non_exhaustive] pub enum validator_utoipa_core::Target
 pub validator_utoipa_core::Target::Params
 pub validator_utoipa_core::Target::Schema
 impl core::clone::Clone for validator_utoipa_core::Target

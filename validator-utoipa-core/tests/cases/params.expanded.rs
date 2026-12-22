@@ -1,6 +1,3 @@
-#[doc(hidden)]
-static __PATTERN_CUSTOMERLISTPARAMS_CODE: ::std::sync::LazyLock<::regex::Regex> = ::std::sync::LazyLock::new(||
-::regex::Regex::new(r"^[A-Z]{3}$").expect(r"^[A-Z]{3}$"));
 #[derive(::validator::Validate, ::utoipa::IntoParams)]
 /// A page of customers.
 #[derive(Debug, Deserialize)]
@@ -20,7 +17,14 @@ pub struct CustomerListParams {
     #[param(max_length = 200)]
     pub search: Option<String>,
     /// Customers of one code.
-    #[validate(regex(path = *__PATTERN_CUSTOMERLISTPARAMS_CODE))]
+    #[validate(
+        regex(
+            path = *{static
+            PATTERN:::std::sync::LazyLock<::regex::Regex>= ::std::sync::LazyLock::new(
+                ||::regex::Regex::new(r"^[A-Z]{3}$").expect(r"^[A-Z]{3}$")
+            );&PATTERN}
+        )
+    )]
     #[param(pattern = r"^[A-Z]{3}$")]
     pub code: Option<String>,
     /// A patch in a query is left as it is written.

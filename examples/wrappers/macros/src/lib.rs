@@ -32,7 +32,10 @@ fn config() -> Config {
             Wrapper::new("PageSize")
                 .only(Target::Params)
                 .inline()
-                .rule(quote!(range(min = ::wrappers_example::PAGE_SIZE_MIN)))
+                .rule(quote!(range(
+                    min = ::wrappers_example::PAGE_SIZE_MIN,
+                    max = ::wrappers_example::PAGE_SIZE_MAX
+                )))
                 .serde_default(),
         )
         .refusal_note("see the application's API guide")

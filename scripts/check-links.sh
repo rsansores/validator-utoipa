@@ -14,5 +14,5 @@ lychee --offline --include-fragments --no-progress \
   --remap "^https://raw\.githubusercontent\.com/rsansores/validator-utoipa/main/(.*)$ file://$root/\$1" \
   --remap "^$repo/?$ file://$root/" \
   --exclude '^https?://' \
-  README.md CHANGELOG.md CONTRIBUTING.md RELEASING.md \
+  README.md CHANGELOG.md CONTRIBUTING.md RELEASING.md validator-utoipa-core/README.md \
   'validator-utoipa/src/**/*.rs' 'validator-utoipa-core/src/**/*.rs' 'examples/**/*.rs'
