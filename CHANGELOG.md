@@ -12,8 +12,8 @@ expansion behind them, for an application that writes its own.
   `email` and `url` into the field's `#[schema(...)]` or `#[param(...)]`.
   `length` bounds the items of a sequence (`Vec`, `VecDeque`, `LinkedList`,
   `HashSet`, `BTreeSet`, `IndexSet`, an array, a slice), read through
-  `Option` and a wrapper published as its payload; on a map it is enforced
-  and not published. A rule's `code` and `message` are read and left to
+  `Option`, `Box`, `Rc`, `Arc`, `Cow` and a wrapper published as its
+  payload; on a map it is enforced and not published. A rule's `code` and `message` are read and left to
   validation.
 - **`#[pattern(r"…")]`**: a pattern written once, checked to parse where it
   is written, compiled once inside its own `validate` rule (nothing is named
@@ -21,12 +21,14 @@ expansion behind them, for an application that writes its own.
   depends on `regex`.
 - **Refused at compile time**, each where the document and the server would
   disagree: `Option<T>` with `#[validate(required)]`; `#[serde(flatten)]`;
-  `#[validate(regex(…))]` and a hand-written `pattern`; a `#[pattern]` that
-  Rust's regex and ECMA-262 read differently (inline flags, `\A`, `\z`,
-  `(?P<…>)`, `\p{…}`, `\d`, `\w`, POSIX and nested classes, class
-  operations, `\x{…}`); a `length` or `range` bound that is not a number
-  written out (utoipa publishes no constant); a bound written by hand that
-  the rule contradicts (one that agrees is kept, and not published twice).
+  `#[validate(regex(…))]` and a hand-written `pattern`; a `#[pattern]` with any
+  construct outside the list Rust's regex and ECMA-262 (with the `u` flag)
+  provably read alike — literals, the escapes both define, `[…]` classes of
+  literals and ranges, `^`, `$`, groups, alternation and repetition — so
+  `.`, `\s`, `\S`, `\d`, `\w`, `\b`, `\B`, `\p{…}`, inline flags and the
+  escapes only Rust knows are refused; a `length` or `range` bound that is
+  not a number written out (utoipa publishes no constant); a bound written
+  by hand that the rule contradicts (one that agrees is kept, and not published twice).
   Arguments to either attribute are refused too.
 - **`#[validated_params]` reads the struct from the query string**
   (`#[into_params(parameter_in = Query)]`), unless it writes an

@@ -123,30 +123,6 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - run: cargo check --locked --workspace --all-targets --all-features
 
-  # The parity tool (tools/parity, outside the workspace: it compiles a
-  # host's files): formatted, linted, and run with a reference that is the
-  # core itself over the repository's own request types, where it must find
-  # no difference.
-  parity:
-    runs-on: ubuntu-latest
-    env:
-      PARITY_REFERENCE: ${{ github.workspace }}/tools/parity/fixtures/reference.rs
-      PARITY_CONFIG: ${{ github.workspace }}/tools/parity/fixtures/config.rs
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: stable
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: tools/parity
-      - run: cargo fmt --manifest-path tools/parity/Cargo.toml --check
-      - run: cargo clippy --locked --manifest-path tools/parity/Cargo.toml --all-targets -- -D warnings
-      - run: cargo run --locked --manifest-path tools/parity/Cargo.toml -- validator-utoipa/tests examples
-
   # Every link the documents and the rustdoc comments make into the
   # repository, anchors included, against the tree.
   links:

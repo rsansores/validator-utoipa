@@ -150,7 +150,7 @@ Neither attribute takes arguments.
 | Written | Field | Published |
 |---|---|---|
 | `length(min = X, max = Y)` | text (`String`, `Option<String>`, …) | `min_length = X, max_length = Y` |
-| `length(min = X, max = Y)` | a sequence: `Vec`, `VecDeque`, `LinkedList`, `HashSet`, `BTreeSet`, `IndexSet`, an array or a slice, also in an `Option` | `min_items = X, max_items = Y` |
+| `length(min = X, max = Y)` | a sequence: `Vec`, `VecDeque`, `LinkedList`, `HashSet`, `BTreeSet`, `IndexSet`, an array or a slice, also in an `Option`, `Box`, `Rc`, `Arc` or `Cow` | `min_items = X, max_items = Y` |
 | `length(equal = N)` | either | the minimum and the maximum, both `N` |
 | `range(min = X, max = Y)` | a number | `minimum = X, maximum = Y` |
 | `range(exclusive_min = X, exclusive_max = Y)` | a number | `exclusive_minimum = X, exclusive_maximum = Y` |
@@ -183,13 +183,31 @@ publishes the literal.
 
 The server reads the pattern as Rust's `regex` does; the document's readers
 — JSON Schema, and the Zod or Yup a client is generated with — as ECMA-262
-does. A construct the two read differently, or that ECMA-262 does not read,
-is refused: inline flags (`(?i)`), `\A` and `\z`, `(?P<name>…)` (write
-`(?<name>…)`), Unicode classes (`\p{L}`), `\d` and `\w` (Unicode in Rust,
-ASCII in ECMA-262: write `[0-9]`), POSIX classes (`[[:alpha:]]`), nested
-classes and class operations (`[a-z&&[^aeiou]]`), and `\x{…}`. What remains
-is read alike: literals, `[…]` classes, `\s` and `\S`, `^` and `$`, `\b`,
-groups, alternation and repetition.
+does, with the `u` flag (Unicode semantics, as JSON Schema asks). The macro
+accepts only constructs the two read alike, and refuses anything else, so a
+construct not listed here is refused rather than published:
+
+- literal characters, other than a bare `]`, `{` or `}` (escape them);
+- the escapes both define the same: `\t`, `\n`, `\v`, `\f`, `\r`, `\xHH`,
+  `\uHHHH`, and `\` before one of `^ $ \ . * + ? ( ) [ ] { } | /` (and `-`
+  in a class);
+- `[…]` and `[^…]` classes of those characters and of ranges between them;
+- `^` and `$`;
+- groups: `(…)`, `(?:…)` and `(?<name>…)`, the name an ASCII identifier;
+- alternation, and the repetitions `?`, `*`, `+`, `{n}`, `{n,}`, `{n,m}`,
+  lazy or not.
+
+Among what is refused, the constructs read differently: `.` (Rust's matches
+`\r`, U+2028 and U+2029, ECMA-262's does not: write `[^\n]`), `\s` and `\S`
+(Rust's also match U+0085, ECMA-262's U+FEFF: write the whitespace you mean,
+as `[ \t\n\r]`, or Rust's own set, which both read alike:
+`[\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]`), `\d` and `\w` (Unicode in Rust, ASCII in ECMA-262: write
+`[0-9]`), `\b` and `\B` (a Unicode word boundary in Rust, an ASCII one in
+ECMA-262), `\a`, `\u{…}`, `\x{…}` and `\U…` (escapes ECMA-262 reads
+otherwise or not at all), and a class starting with `]`. Among those
+ECMA-262 does not read: inline flags (`(?i)`), `\A` and `\z`,
+`(?P<name>…)`, Unicode classes (`\p{L}`), POSIX classes (`[[:alpha:]]`),
+nested classes and class operations (`[a-z&&[^aeiou]]`).
 
 ```rust
 use serde::Deserialize;

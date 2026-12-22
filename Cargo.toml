@@ -1,8 +1,6 @@
 [workspace]
 resolver = "3"
 members = ["validator-utoipa", "validator-utoipa-core", "examples/wrappers", "examples/wrappers/macros"]
-# The parity tool compiles a host's files, named by the environment.
-exclude = ["tools/parity"]
 
 [workspace.package]
 version = "0.1.0"

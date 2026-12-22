@@ -532,9 +532,71 @@ fn apply_pattern(field: &mut Field, target: Target, config: &Config) -> syn::Res
     Ok(())
 }
 
-/// Finds the first construct of a pattern that Rust's regex and ECMA-262
-/// (without flags) read differently, or that ECMA-262 does not read.
+/// Finds the first construct of a pattern that is not on the list of those
+/// Rust's regex and ECMA-262 (with the `u` flag, Unicode semantics, as JSON
+/// Schema reads a pattern) provably read alike. An allow-list: a construct
+/// nobody thought of is refused, not published.
+///
+/// Read alike: literal characters, and the escapes both define the same
+/// (`\t` `\n` `\v` `\f` `\r`, `\xHH`, `\uHHHH`, and `\` before a character
+/// ECMA-262 lets be escaped); bracketed classes of those and of ranges
+/// between them; `^` and `$`; groups, `(?:…)` and `(?<name>…)`;
+/// alternation; and the repetitions `?` `*` `+` `{n}` `{n,}` `{n,m}`, lazy or
+/// not.
 struct Portable<'a>(&'a str);
+
+/// The characters ECMA-262 lets be escaped under the `u` flag (its
+/// SyntaxCharacter, and `/`), outside a class. Inside one, `-` too.
+const ECMA_ESCAPABLE: &str = r"^$\.*+?()[]{}|/";
+
+impl Portable<'_> {
+    fn text(&self, span: &regex_syntax::ast::Span) -> String {
+        format!("`{}`", &self.0[span.start.offset..span.end.offset])
+    }
+
+    fn literal(&self, lit: &regex_syntax::ast::Literal, in_class: bool) -> Result<(), String> {
+        use regex_syntax::ast::{HexLiteralKind, LiteralKind, SpecialLiteralKind};
+        let alike = match &lit.kind {
+            LiteralKind::Verbatim => !matches!(lit.c, ']' | '{' | '}'),
+            LiteralKind::Meta | LiteralKind::Superfluous => {
+                ECMA_ESCAPABLE.contains(lit.c) || (in_class && lit.c == '-')
+            }
+            LiteralKind::HexFixed(HexLiteralKind::X | HexLiteralKind::UnicodeShort) => true,
+            LiteralKind::Special(
+                SpecialLiteralKind::Tab
+                | SpecialLiteralKind::LineFeed
+                | SpecialLiteralKind::VerticalTab
+                | SpecialLiteralKind::FormFeed
+                | SpecialLiteralKind::CarriageReturn,
+            ) => true,
+            _ => false,
+        };
+        if alike {
+            return Ok(());
+        }
+        Err(match &lit.kind {
+            LiteralKind::Verbatim => format!(
+                "the bare {} (ECMA-262 reads it as syntax: escape it)",
+                self.text(&lit.span)
+            ),
+            _ => format!("the escape {}", self.text(&lit.span)),
+        })
+    }
+
+    fn perl(&self, class: &regex_syntax::ast::ClassPerl) -> String {
+        use regex_syntax::ast::ClassPerlKind;
+        let hint = match class.kind {
+            ClassPerlKind::Space => {
+                "Rust's also matches U+0085, ECMA-262's U+FEFF: write the \
+                 whitespace you mean as a class, as `[ \\t\\n\\r]`"
+            }
+            ClassPerlKind::Digit | ClassPerlKind::Word => {
+                "Unicode in Rust, ASCII in ECMA-262: write the class out, as `[0-9]`"
+            }
+        };
+        format!("{} ({hint})", self.text(&class.span))
+    }
+}
 
 impl regex_syntax::ast::Visitor for Portable<'_> {
     type Output = ();
@@ -545,47 +607,54 @@ impl regex_syntax::ast::Visitor for Portable<'_> {
     }
 
     fn visit_pre(&mut self, ast: &regex_syntax::ast::Ast) -> Result<(), String> {
-        use regex_syntax::ast::{AssertionKind, Ast, ClassPerlKind, GroupKind};
-        let text = |span: &regex_syntax::ast::Span| {
-            format!("`{}`", &self.0[span.start.offset..span.end.offset])
-        };
+        use regex_syntax::ast::{AssertionKind, Ast, GroupKind};
         match ast {
-            Ast::Flags(set) => Err(format!("the inline flags {}", text(&set.span))),
-            Ast::Group(group) => match &group.kind {
-                GroupKind::NonCapturing(flags) if !flags.items.is_empty() => {
-                    Err(format!("the inline flags {}", text(&flags.span)))
-                }
-                GroupKind::CaptureName {
-                    starts_with_p: true,
-                    ..
-                } => Err(format!(
-                    "the named group {} (ECMA-262 writes `(?<name>…)`)",
-                    text(&group.span)
+            Ast::Empty(_) | Ast::Concat(_) | Ast::Alternation(_) | Ast::ClassBracketed(_) => Ok(()),
+            Ast::Literal(lit) => self.literal(lit, false),
+            Ast::Assertion(assertion)
+                if matches!(
+                    assertion.kind,
+                    AssertionKind::StartLine | AssertionKind::EndLine
+                ) =>
+            {
+                Ok(())
+            }
+            Ast::Assertion(assertion) => Err(format!(
+                "the assertion {} (`\\b` and `\\B` are Unicode in Rust, ASCII in ECMA-262)",
+                self.text(&assertion.span)
+            )),
+            Ast::Repetition(rep) => match &*rep.ast {
+                Ast::Repetition(_) | Ast::Assertion(_) | Ast::Empty(_) => Err(format!(
+                    "the repetition {} of no single character or group",
+                    self.text(&rep.span)
                 )),
                 _ => Ok(()),
             },
-            Ast::Assertion(assertion) => match assertion.kind {
-                AssertionKind::StartLine
-                | AssertionKind::EndLine
-                | AssertionKind::WordBoundary
-                | AssertionKind::NotWordBoundary => Ok(()),
-                _ => Err(format!("the assertion {}", text(&assertion.span))),
+            Ast::Group(group) => match &group.kind {
+                GroupKind::CaptureIndex(_) => Ok(()),
+                GroupKind::NonCapturing(flags) if flags.items.is_empty() => Ok(()),
+                GroupKind::NonCapturing(flags) => {
+                    Err(format!("the inline flags {}", self.text(&flags.span)))
+                }
+                GroupKind::CaptureName {
+                    starts_with_p: false,
+                    name,
+                } if is_identifier(&name.name) => Ok(()),
+                GroupKind::CaptureName { .. } => Err(format!(
+                    "the named group {} (ECMA-262 writes `(?<name>…)`, the name an identifier)",
+                    self.text(&group.span)
+                )),
             },
-            Ast::ClassUnicode(class) => Err(format!("the Unicode class {}", text(&class.span))),
-            Ast::ClassPerl(class)
-                if matches!(class.kind, ClassPerlKind::Digit | ClassPerlKind::Word) =>
-            {
-                Err(format!(
-                    "{} (Unicode in Rust, ASCII in ECMA-262: write the class out, as `[0-9]`)",
-                    text(&class.span)
-                ))
+            Ast::ClassPerl(class) => Err(self.perl(class)),
+            Ast::Dot(span) => Err(format!(
+                "{} (Rust's matches `\\r`, U+2028 and U+2029, ECMA-262's does not: write \
+                 the class you mean, as `[^\\n]`)",
+                self.text(span)
+            )),
+            Ast::Flags(set) => Err(format!("the inline flags {}", self.text(&set.span))),
+            Ast::ClassUnicode(class) => {
+                Err(format!("the Unicode class {}", self.text(&class.span)))
             }
-            Ast::Literal(lit)
-                if self.0[lit.span.start.offset..lit.span.end.offset].starts_with("\\x{") =>
-            {
-                Err(format!("the escape {}", text(&lit.span)))
-            }
-            _ => Ok(()),
         }
     }
 
@@ -593,30 +662,24 @@ impl regex_syntax::ast::Visitor for Portable<'_> {
         &mut self,
         item: &regex_syntax::ast::ClassSetItem,
     ) -> Result<(), String> {
-        use regex_syntax::ast::{ClassPerlKind, ClassSetItem};
-        let text = |span: &regex_syntax::ast::Span| {
-            format!("`{}`", &self.0[span.start.offset..span.end.offset])
-        };
+        use regex_syntax::ast::ClassSetItem;
         match item {
-            ClassSetItem::Ascii(class) => Err(format!("the POSIX class {}", text(&class.span))),
-            ClassSetItem::Unicode(class) => Err(format!("the Unicode class {}", text(&class.span))),
-            ClassSetItem::Perl(class)
-                if matches!(class.kind, ClassPerlKind::Digit | ClassPerlKind::Word) =>
-            {
-                Err(format!(
-                    "{} (Unicode in Rust, ASCII in ECMA-262: write the class out, as `[0-9]`)",
-                    text(&class.span)
-                ))
+            ClassSetItem::Empty(_) | ClassSetItem::Union(_) => Ok(()),
+            ClassSetItem::Literal(lit) => self.literal(lit, true),
+            ClassSetItem::Range(range) => {
+                self.literal(&range.start, true)?;
+                self.literal(&range.end, true)
             }
+            ClassSetItem::Perl(class) => Err(self.perl(class)),
             ClassSetItem::Bracketed(class) => {
-                Err(format!("the nested class {}", text(&class.span)))
+                Err(format!("the nested class {}", self.text(&class.span)))
             }
-            ClassSetItem::Literal(lit)
-                if self.0[lit.span.start.offset..lit.span.end.offset].starts_with("\\x{") =>
-            {
-                Err(format!("the escape {}", text(&lit.span)))
+            ClassSetItem::Unicode(class) => {
+                Err(format!("the Unicode class {}", self.text(&class.span)))
             }
-            _ => Ok(()),
+            ClassSetItem::Ascii(class) => {
+                Err(format!("the POSIX class {}", self.text(&class.span)))
+            }
         }
     }
 
@@ -624,11 +687,17 @@ impl regex_syntax::ast::Visitor for Portable<'_> {
         &mut self,
         op: &regex_syntax::ast::ClassSetBinaryOp,
     ) -> Result<(), String> {
-        Err(format!(
-            "the class operation `{}`",
-            &self.0[op.span.start.offset..op.span.end.offset]
-        ))
+        Err(format!("the class operation {}", self.text(&op.span)))
     }
+}
+
+/// An ECMA-262 group name both dialects accept: an ASCII identifier.
+fn is_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 #[derive(Default, Debug)]
@@ -664,11 +733,16 @@ const SEQUENCES: &[&str] = &[
     "IndexSet",
 ];
 
+/// What validator's `length` and utoipa both see through to the first type
+/// argument.
+const SEE_THROUGH: &[&str] = &["Option", "Box", "Rc", "Arc", "Cow"];
+
 /// The maps validator's `length` counts the entries of.
 const MAPS: &[&str] = &["HashMap", "BTreeMap", "IndexMap"];
 
 /// What `length` counts on a field of type `ty`, read off the type it is
-/// published as: through `Option`, references, and a wrapper's payload.
+/// published as: through `Option`, `Box`, `Rc`, `Arc`, `Cow`, references, and
+/// a wrapper's payload.
 fn counted(ty: &syn::Type, target: Target, config: &Config) -> Counted {
     let mut ty = ty.clone();
     loop {
@@ -688,7 +762,7 @@ fn counted(ty: &syn::Type, target: Target, config: &Config) -> Counted {
                 if MAPS.contains(&name.as_str()) {
                     return Counted::Entries;
                 }
-                let payload = if name == "Option" {
+                let payload = if SEE_THROUGH.contains(&name.as_str()) {
                     first_type_argument(last)
                 } else {
                     config
@@ -836,15 +910,30 @@ fn value_tokens(input: syn::parse::ParseStream) -> syn::Result<TokenStream> {
     })
 }
 
-/// Whether two values say the same: the same number however written, or the
-/// same tokens.
+/// Whether two values say the same: the same number however written
+/// (separators and a type suffix aside), or the same tokens.
 fn same_value(a: &TokenStream, b: &TokenStream) -> bool {
-    let text = |t: &TokenStream| t.to_string().replace([' ', '_'], "");
-    let (a, b) = (text(a), text(b));
-    match (a.parse::<f64>(), b.parse::<f64>()) {
-        (Ok(x), Ok(y)) => x == y,
-        _ => a == b,
+    match (number(a), number(b)) {
+        (Some(x), Some(y)) => x == y,
+        _ => a.to_string() == b.to_string(),
     }
+}
+
+/// The number a literal value says, with its sign: `3`, `3u32`, `-1_000.5`.
+fn number(value: &TokenStream) -> Option<f64> {
+    let parse = |input: syn::parse::ParseStream| {
+        let negative = input.parse::<Option<syn::Token![-]>>()?.is_some();
+        let digits = match input.parse::<syn::Lit>()? {
+            syn::Lit::Int(i) => i.base10_digits().to_string(),
+            syn::Lit::Float(f) => f.base10_digits().to_string(),
+            other => return Err(syn::Error::new_spanned(other, "not a number")),
+        };
+        let n = digits
+            .parse::<f64>()
+            .map_err(|e| input.error(e.to_string()))?;
+        Ok(if negative { -n } else { n })
+    };
+    syn::parse::Parser::parse2(parse, value.clone()).ok()
 }
 
 fn mirror_validate_into_schema(

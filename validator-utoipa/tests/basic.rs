@@ -323,6 +323,14 @@ struct Collections {
 
     #[validate(range(exclusive_min = -273.15, exclusive_max = 1000.0))]
     pub celsius: f64,
+
+    #[validate(length(max = 2))]
+    #[serde(default)]
+    pub codes: Box<[String]>,
+
+    #[validate(length(max = 2))]
+    #[serde(default)]
+    pub keys: std::borrow::Cow<'static, [String]>,
 }
 
 fn collections(json: serde_json::Value) -> Collections {
@@ -347,6 +355,22 @@ fn length_bounds_a_list_s_items_through_option_and_a_set_s() {
     let mut sent = base.clone();
     sent["tags"] = serde_json::json!(["a tag longer than three"]);
     assert!(collections(sent).validate().is_ok());
+}
+
+#[test]
+fn length_bounds_a_list_s_items_through_a_smart_pointer() {
+    let schema = serde_json::to_value(<Collections as utoipa::PartialSchema>::schema()).unwrap();
+    for name in ["codes", "keys"] {
+        let list = &schema["properties"][name];
+        assert_eq!(list["maxItems"], 2, "{list}");
+        assert!(list["items"].get("maxLength").is_none(), "{list}");
+        let mut sent =
+            serde_json::json!({ "labels": [], "attributes": {}, "stock": 0, "celsius": 0.0 });
+        sent[name] = serde_json::json!(["a", "b", "c"]);
+        assert!(collections(sent.clone()).validate().is_err(), "{name}");
+        sent[name] = serde_json::json!(["a long code", "another long code"]);
+        assert!(collections(sent).validate().is_ok(), "{name}");
+    }
 }
 
 #[test]
@@ -404,4 +428,19 @@ fn a_bound_written_by_hand_and_by_the_rule_is_published_once() {
     assert_eq!(schema["properties"]["weight"]["maximum"], 1000.0);
     let sent: HandWritten = serde_json::from_value(serde_json::json!({ "weight": 0.0 })).unwrap();
     assert!(sent.validate().is_err());
+}
+
+/// The README's spelling of Rust's `\s` with constructs both dialects read
+/// alike is Rust's `\s`, character for character.
+#[test]
+fn rust_s_whitespace_written_out_is_rust_s_whitespace() {
+    let class = r"[\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]";
+    let (s, written) = (
+        regex::Regex::new(r"^\s$").unwrap(),
+        regex::Regex::new(&format!("^{class}$")).unwrap(),
+    );
+    for c in (0..=0x10FFFF).filter_map(char::from_u32) {
+        let c = c.to_string();
+        assert_eq!(s.is_match(&c), written.is_match(&c), "{c:?}");
+    }
 }

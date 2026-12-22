@@ -436,6 +436,19 @@ fn a_pattern_read_otherwise_by_ecma_262_is_refused() {
         (r"^[[:alpha:]]+$", "the POSIX class `[:alpha:]`"),
         (r"^[a-z&&[^aeiou]]+$", "the class operation `a-z&&[^aeiou]`"),
         (r"^\x{41}$", "the escape `\\x{41}`"),
+        (r"^\u{41}$", "the escape `\\u{41}`"),
+        (r"^\U00000041$", "the escape `\\U00000041`"),
+        (r"^\a$", "the escape `\\a`"),
+        (r"^\#$", "the escape `\\#`"),
+        (r"^a}$", "the bare `}`"),
+        (r"^[]a]$", "the bare `]`"),
+        (r"^abc\b", "the assertion `\\b`"),
+        (r"^abc\B", "the assertion `\\B`"),
+        (r"^.+$", "`.` (Rust's matches"),
+        (r"^\s*$", "`\\s` (Rust's also matches U+0085"),
+        (r"^[^@\S]$", "`\\S` (Rust's also matches U+0085"),
+        (r"^(?<a.b>x)$", "the named group `(?<a.b>x)`"),
+        (r"^a^*$", "the repetition"),
     ] {
         let said = refusal(
             Target::Schema,
@@ -455,12 +468,19 @@ fn a_pattern_read_otherwise_by_ecma_262_is_refused() {
     }
     // What both read alike.
     for pattern in [
-        r"^\s*\S[\s\S]*$",
-        r"^[^@\s]+@[^@\s]+\.[^@\s]+$",
-        r"^[^\x00]*[^\s\x00][^\x00]*$",
-        r"^(?:[0-9A-Fa-f]\s*){8,16}\b$",
+        r"^[ \t\n\r]*[^ \t\n\r]",
+        r"^[^@ \t\n\r]+@[^@ \t\n\r]+\.[^@ \t\n\r]+$",
+        r"^[^\x00]*[^ \x00][^\x00]*$",
+        r"^(?:[0-9A-Fa-f] *){8,16}$",
         r"^[A-ZÑ&]{3,4}[0-9]{2}$",
         r"^(?<word>abc)$",
+        r"^[a-z0-9_-]+$",
+        r"^\+[1-9][0-9]{7,14}?$",
+        r"^[^/\\]*$",
+        r"^[\]\-\^]|\u00e9|\x41|\t\n\r\f\v|\(\)\{\}\[\]\|\.\*\?\$\/$",
+        r"^a(?:)|$",
+        // Rust's `\s`, written out.
+        r"^[\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*[^\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]",
     ] {
         let item = quote!(
             struct A {
@@ -539,8 +559,8 @@ fn a_bound_written_by_hand_that_the_rule_contradicts_is_refused() {
     // The same bound, however written, is published once.
     let item = quote!(
         struct A {
-            #[validate(range(min = 1_000, max = 2))]
-            #[schema(minimum = 1000)]
+            #[validate(range(min = 1_000, max = 2, exclusive_min = -5))]
+            #[schema(minimum = 1000u32, exclusive_minimum = -5.0_f64)]
             a: i64,
         }
     );
