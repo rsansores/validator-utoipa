@@ -1,0 +1,24 @@
+[package]
+name = "validator-utoipa-core"
+description = "The expansion behind validator-utoipa's attributes, for a host's own proc-macro crate: the same rules, plus the attributes its wrapper types want on every field"
+keywords = ["validator", "utoipa", "openapi", "validation", "macro"]
+categories = ["development-tools::procedural-macro-helpers", "web-programming"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "README.md"
+documentation = "https://docs.rs/validator-utoipa-core"
+
+[dependencies]
+proc-macro2 = "1.0"
+quote = "1.0"
+# A `#[pattern]` that does not parse is refused where it is written.
+regex-syntax = "0.8"
+syn = { version = "2.0", features = ["full"] }
+
+[dev-dependencies]
+# The expansions checked in under tests/cases/ are formatted, to be read.
+prettyplease = "0.2"

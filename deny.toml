@@ -1,0 +1,44 @@
+# What `cargo deny check` holds the dependencies to.
+
+[graph]
+all-features = true
+
+[advisories]
+# A vulnerability fails, and so does an unmaintained crate anywhere in the
+# graph (by default only a direct dependency is looked at); a yanked version too.
+yanked = "deny"
+unmaintained = "all"
+ignore = [
+    # proc-macro-error2 is unmaintained (2026-12). It is validator_derive
+    # 0.20's, and validator is a dev-dependency only: the tests build request
+    # types with the validator the attributes' users depend on. Nothing of it
+    # is in what the crates publish or compile for a user.
+    { id = "RUSTSEC-2026-0173", reason = "validator_derive 0.20's, a dev-dependency" },
+]
+
+[licenses]
+# The example (publish = false) is no one's dependency.
+private = { ignore = true }
+# What a crate licensed MIT OR Apache-2.0 may depend on.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+# The example's crates, unpublished, name each other and the core by path.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
