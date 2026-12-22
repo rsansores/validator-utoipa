@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 — unreleased
+## 0.1.0 — 2026-12-22
 
 The first publication on crates.io, of two crates at one version:
 `validator-utoipa`, the attributes, and `validator-utoipa-core`, the
