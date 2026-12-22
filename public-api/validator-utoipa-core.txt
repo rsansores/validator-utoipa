@@ -1,0 +1,80 @@
+pub mod validator_utoipa_core
+pub enum validator_utoipa_core::Published
+pub validator_utoipa_core::Published::OptionalPayload
+pub validator_utoipa_core::Published::Payload
+impl core::clone::Clone for validator_utoipa_core::Published
+pub fn validator_utoipa_core::Published::clone(&self) -> Self
+impl core::cmp::Eq for validator_utoipa_core::Published
+impl core::cmp::PartialEq for validator_utoipa_core::Published
+pub fn validator_utoipa_core::Published::eq(&self, &Self) -> bool
+impl core::fmt::Debug for validator_utoipa_core::Published
+pub fn validator_utoipa_core::Published::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for validator_utoipa_core::Published
+impl core::marker::StructuralPartialEq for validator_utoipa_core::Published
+impl core::marker::Freeze for validator_utoipa_core::Published
+impl core::marker::Send for validator_utoipa_core::Published
+impl core::marker::Sync for validator_utoipa_core::Published
+impl core::marker::Unpin for validator_utoipa_core::Published
+impl core::marker::UnsafeUnpin for validator_utoipa_core::Published
+impl core::panic::unwind_safe::RefUnwindSafe for validator_utoipa_core::Published
+impl core::panic::unwind_safe::UnwindSafe for validator_utoipa_core::Published
+pub enum validator_utoipa_core::Target
+pub validator_utoipa_core::Target::Params
+pub validator_utoipa_core::Target::Schema
+impl core::clone::Clone for validator_utoipa_core::Target
+pub fn validator_utoipa_core::Target::clone(&self) -> Self
+impl core::cmp::Eq for validator_utoipa_core::Target
+impl core::cmp::PartialEq for validator_utoipa_core::Target
+pub fn validator_utoipa_core::Target::eq(&self, &Self) -> bool
+impl core::fmt::Debug for validator_utoipa_core::Target
+pub fn validator_utoipa_core::Target::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for validator_utoipa_core::Target
+impl core::marker::StructuralPartialEq for validator_utoipa_core::Target
+impl core::marker::Freeze for validator_utoipa_core::Target
+impl core::marker::Send for validator_utoipa_core::Target
+impl core::marker::Sync for validator_utoipa_core::Target
+impl core::marker::Unpin for validator_utoipa_core::Target
+impl core::marker::UnsafeUnpin for validator_utoipa_core::Target
+impl core::panic::unwind_safe::RefUnwindSafe for validator_utoipa_core::Target
+impl core::panic::unwind_safe::UnwindSafe for validator_utoipa_core::Target
+pub struct validator_utoipa_core::Config
+impl validator_utoipa_core::Config
+pub fn validator_utoipa_core::Config::new() -> Self
+pub fn validator_utoipa_core::Config::refusal_note(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn validator_utoipa_core::Config::wrapper(self, validator_utoipa_core::Wrapper) -> Self
+impl core::clone::Clone for validator_utoipa_core::Config
+pub fn validator_utoipa_core::Config::clone(&self) -> Self
+impl core::default::Default for validator_utoipa_core::Config
+pub fn validator_utoipa_core::Config::default() -> Self
+impl core::fmt::Debug for validator_utoipa_core::Config
+pub fn validator_utoipa_core::Config::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Freeze for validator_utoipa_core::Config
+impl !core::marker::Send for validator_utoipa_core::Config
+impl !core::marker::Sync for validator_utoipa_core::Config
+impl core::marker::Unpin for validator_utoipa_core::Config
+impl core::marker::UnsafeUnpin for validator_utoipa_core::Config
+impl core::panic::unwind_safe::RefUnwindSafe for validator_utoipa_core::Config
+impl core::panic::unwind_safe::UnwindSafe for validator_utoipa_core::Config
+pub struct validator_utoipa_core::Wrapper
+impl validator_utoipa_core::Wrapper
+pub fn validator_utoipa_core::Wrapper::default_rule(self, proc_macro2::TokenStream) -> Self
+pub fn validator_utoipa_core::Wrapper::described(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn validator_utoipa_core::Wrapper::inline(self) -> Self
+pub fn validator_utoipa_core::Wrapper::new(impl core::convert::Into<alloc::string::String>) -> Self
+pub fn validator_utoipa_core::Wrapper::only(self, validator_utoipa_core::Target) -> Self
+pub fn validator_utoipa_core::Wrapper::published_as(self, validator_utoipa_core::Published) -> Self
+pub fn validator_utoipa_core::Wrapper::rule(self, proc_macro2::TokenStream) -> Self
+pub fn validator_utoipa_core::Wrapper::serde_default(self) -> Self
+impl core::clone::Clone for validator_utoipa_core::Wrapper
+pub fn validator_utoipa_core::Wrapper::clone(&self) -> Self
+impl core::fmt::Debug for validator_utoipa_core::Wrapper
+pub fn validator_utoipa_core::Wrapper::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Freeze for validator_utoipa_core::Wrapper
+impl !core::marker::Send for validator_utoipa_core::Wrapper
+impl !core::marker::Sync for validator_utoipa_core::Wrapper
+impl core::marker::Unpin for validator_utoipa_core::Wrapper
+impl core::marker::UnsafeUnpin for validator_utoipa_core::Wrapper
+impl core::panic::unwind_safe::RefUnwindSafe for validator_utoipa_core::Wrapper
+impl core::panic::unwind_safe::UnwindSafe for validator_utoipa_core::Wrapper
+pub fn validator_utoipa_core::expand(validator_utoipa_core::Target, &validator_utoipa_core::Config, proc_macro2::TokenStream, proc_macro2::TokenStream) -> proc_macro2::TokenStream
+pub fn validator_utoipa_core::try_expand(validator_utoipa_core::Target, &validator_utoipa_core::Config, syn::item::ItemStruct) -> syn::error::Result<proc_macro2::TokenStream>

@@ -1,0 +1,19 @@
+[package]
+name = "wrappers-example"
+description = "An application's request types holding wrapper types of its own, through its own attributes"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+utoipa = "5"
+validator = { version = "0.20", features = ["derive"] }
+wrappers-macros = { path = "macros" }
+
+[dev-dependencies]
+# What the code `#[pattern]` writes names.
+regex = "1"
+serde_json = "1"

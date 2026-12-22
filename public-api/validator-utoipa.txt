@@ -1,0 +1,3 @@
+pub mod validator_utoipa
+pub proc macro validator_utoipa::#[validated_params]
+pub proc macro validator_utoipa::#[validated_schema]
