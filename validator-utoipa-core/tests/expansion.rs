@@ -442,7 +442,17 @@ fn a_pattern_read_otherwise_by_ecma_262_is_refused() {
         (r"^\#$", "the escape `\\#`"),
         (r"^a}$", "the bare `}`"),
         (r"^[]a]$", "the bare `]`"),
-        (r"^abc\b", "the assertion `\\b`"),
+        (r"^abc\b", "the assertion `\\b` (a Unicode word boundary"),
+        (
+            r"^\<abc$",
+            "the assertion `\\<` (ECMA-262 has no such assertion)",
+        ),
+        (
+            r"\Aabc$",
+            "the assertion `\\A` (ECMA-262 has no such assertion)",
+        ),
+        (r"^a{2, 3}$", "the repetition `{2, 3}` with blanks inside"),
+        (r"^a{ 2 }$", "the repetition `{ 2 }` with blanks inside"),
         (r"^abc\B", "the assertion `\\B`"),
         (r"^.+$", "`.` (Rust's matches"),
         (r"^\s*$", "`\\s` (Rust's also matches U+0085"),
@@ -556,6 +566,19 @@ fn a_bound_written_by_hand_that_the_rule_contradicts_is_refused() {
         ),
     );
     assert!(said.contains("`minimum = 0`"), "{said}");
+    // Integers beyond 2^53, which a float would not tell apart.
+    let said = refusal(
+        Target::Schema,
+        &Config::new(),
+        quote!(
+            struct A {
+                #[validate(range(max = 9007199254740993))]
+                #[schema(maximum = 9007199254740992)]
+                a: i64,
+            }
+        ),
+    );
+    assert!(said.contains("`maximum = 9007199254740992`"), "{said}");
     // The same bound, however written, is published once.
     let item = quote!(
         struct A {

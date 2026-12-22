@@ -620,14 +620,29 @@ impl regex_syntax::ast::Visitor for Portable<'_> {
                 Ok(())
             }
             Ast::Assertion(assertion) => Err(format!(
-                "the assertion {} (`\\b` and `\\B` are Unicode in Rust, ASCII in ECMA-262)",
-                self.text(&assertion.span)
+                "the assertion {} ({})",
+                self.text(&assertion.span),
+                match assertion.kind {
+                    AssertionKind::WordBoundary | AssertionKind::NotWordBoundary => {
+                        "a Unicode word boundary in Rust, an ASCII one in ECMA-262"
+                    }
+                    _ => "ECMA-262 has no such assertion",
+                }
             )),
             Ast::Repetition(rep) => match &*rep.ast {
                 Ast::Repetition(_) | Ast::Assertion(_) | Ast::Empty(_) => Err(format!(
                     "the repetition {} of no single character or group",
                     self.text(&rep.span)
                 )),
+                _ if self.0[rep.op.span.start.offset..rep.op.span.end.offset]
+                    .contains(char::is_whitespace) =>
+                {
+                    Err(format!(
+                        "the repetition {} with blanks inside (ECMA-262 does not read it as a \
+                         repetition: write `{{n,m}}` without them)",
+                        self.text(&rep.op.span)
+                    ))
+                }
                 _ => Ok(()),
             },
             Ast::Group(group) => match &group.kind {
@@ -911,27 +926,48 @@ fn value_tokens(input: syn::parse::ParseStream) -> syn::Result<TokenStream> {
 }
 
 /// Whether two values say the same: the same number however written
-/// (separators and a type suffix aside), or the same tokens.
+/// (separators and a type suffix aside), or the same tokens. Two integers
+/// are compared exactly; a float, as a float.
 fn same_value(a: &TokenStream, b: &TokenStream) -> bool {
     match (number(a), number(b)) {
-        (Some(x), Some(y)) => x == y,
+        (Some(Number::Int(x)), Some(Number::Int(y))) => x == y,
+        (Some(x), Some(y)) => x.as_f64() == y.as_f64(),
         _ => a.to_string() == b.to_string(),
     }
 }
 
-/// The number a literal value says, with its sign: `3`, `3u32`, `-1_000.5`.
-fn number(value: &TokenStream) -> Option<f64> {
+/// A literal number, with its sign.
+#[derive(Debug, Clone, Copy)]
+enum Number {
+    Int(i128),
+    Float(f64),
+}
+
+impl Number {
+    fn as_f64(self) -> f64 {
+        match self {
+            Number::Int(i) => i as f64,
+            Number::Float(f) => f,
+        }
+    }
+}
+
+/// The number a literal value says: `3`, `3u32`, `-1_000.5`.
+fn number(value: &TokenStream) -> Option<Number> {
     let parse = |input: syn::parse::ParseStream| {
         let negative = input.parse::<Option<syn::Token![-]>>()?.is_some();
-        let digits = match input.parse::<syn::Lit>()? {
-            syn::Lit::Int(i) => i.base10_digits().to_string(),
-            syn::Lit::Float(f) => f.base10_digits().to_string(),
+        let n = match input.parse::<syn::Lit>()? {
+            syn::Lit::Int(i) => {
+                let n = i.base10_parse::<i128>()?;
+                Number::Int(if negative { -n } else { n })
+            }
+            syn::Lit::Float(f) => {
+                let n = f.base10_parse::<f64>()?;
+                Number::Float(if negative { -n } else { n })
+            }
             other => return Err(syn::Error::new_spanned(other, "not a number")),
         };
-        let n = digits
-            .parse::<f64>()
-            .map_err(|e| input.error(e.to_string()))?;
-        Ok(if negative { -n } else { n })
+        Ok(n)
     };
     syn::parse::Parser::parse2(parse, value.clone()).ok()
 }

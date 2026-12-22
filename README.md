@@ -195,7 +195,8 @@ construct not listed here is refused rather than published:
 - `^` and `$`;
 - groups: `(…)`, `(?:…)` and `(?<name>…)`, the name an ASCII identifier;
 - alternation, and the repetitions `?`, `*`, `+`, `{n}`, `{n,}`, `{n,m}`,
-  lazy or not.
+  lazy or not (no blank inside the braces: Rust reads `{2, 3}`, ECMA-262
+  does not).
 
 Among what is refused, the constructs read differently: `.` (Rust's matches
 `\r`, U+2028 and U+2029, ECMA-262's does not: write `[^\n]`), `\s` and `\S`
